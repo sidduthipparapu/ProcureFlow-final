@@ -1,8 +1,8 @@
 {
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "https://procureflow-api-2l3c.onrender.com"
+      "source": "/api/:path*",
+      "destination": "https://procureflow-api-2l3c.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
