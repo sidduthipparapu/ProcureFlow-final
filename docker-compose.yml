@@ -1,0 +1,10 @@
+# Optional: use only if you do not already have a local MongoDB server.
+services:
+  mongodb:
+    image: mongo:8.0
+    ports:
+      - '127.0.0.1:27018:27017'
+    volumes:
+      - procureflow_data:/data/db
+volumes:
+  procureflow_data:

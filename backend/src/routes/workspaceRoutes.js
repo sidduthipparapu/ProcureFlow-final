@@ -1,0 +1,14 @@
+import { Router } from 'express';
+import { requireAuth, requireRole, requireBusinessType } from '../middleware/authMiddleware.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import * as c from '../controllers/workspaceController.js';
+const router = Router();
+const itAuth = [requireAuth, requireBusinessType('it')];
+router.get('/departments', ...itAuth, requireRole('admin','manager','procurement'), asyncHandler(c.departments));
+router.post('/departments', ...itAuth, requireRole('admin'), asyncHandler(c.createDepartment));
+router.get('/employees', ...itAuth, requireRole('admin'), asyncHandler(c.employees));
+router.post('/employees', ...itAuth, requireRole('admin'), asyncHandler(c.createEmployee));
+router.patch('/employees/:id', ...itAuth, requireRole('admin'), asyncHandler(c.updateEmployee));
+router.get('/budgets', ...itAuth, requireRole('admin','manager','procurement'), asyncHandler(c.budgets));
+router.put('/budgets', ...itAuth, requireRole('admin'), asyncHandler(c.saveBudget));
+export default router;

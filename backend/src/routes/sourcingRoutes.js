@@ -1,0 +1,15 @@
+import { Router } from 'express';
+import { requireAuth, requireRole, requireBusinessType } from '../middleware/authMiddleware.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { recordAdminEvent } from '../services/activityService.js';
+import * as service from '../services/sourcingService.js';
+const router=Router();
+const allowed=[requireAuth,requireBusinessType('it'),requireRole('admin','procurement')];
+router.get('/vendors',...allowed,asyncHandler(async(req,res)=>res.json(await service.listVendors(req.organizationId))));
+router.post('/vendors',...allowed,asyncHandler(async(req,res)=>{const result=await service.createVendor(req.organizationId,req.body);await recordAdminEvent(req,'Vendor created',result.name);res.status(201).json(result);}));
+router.patch('/vendors/:id',...allowed,asyncHandler(async(req,res)=>{const result=await service.updateVendor(req.organizationId,req.params.id,req.body);await recordAdminEvent(req,'Vendor status updated',`${result.name} · ${result.active?'active':'inactive'}`);res.json(result);}));
+router.get('/sourcing',...allowed,asyncHandler(async(req,res)=>res.json(await service.listSourcing(req.organizationId))));
+router.post('/sourcing/:id/quotations',...allowed,asyncHandler(async(req,res)=>res.status(201).json(await service.addQuotation(req.organizationId,req.user,req.params.id,req.body))));
+router.post('/sourcing/:id/order',...allowed,asyncHandler(async(req,res)=>res.status(201).json(await service.createOrder(req.organizationId,req.user,req.params.id,req.body))));
+router.post('/sourcing/:id/deliver',...allowed,asyncHandler(async(req,res)=>res.json(await service.deliverOrder(req.organizationId,req.user,req.params.id))));
+export default router;

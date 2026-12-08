@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { requireAuth, requireRole, requireBusinessType } from '../middleware/authMiddleware.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { recordAdminEvent } from '../services/activityService.js';
+import * as service from '../services/purchaseService.js';
+const router=Router();
+const itAuth=[requireAuth,requireBusinessType('it')];
+router.get('/purchase-requests',...itAuth,asyncHandler(async(req,res)=>res.json(await service.listRequests(req.organizationId,req.user))));
+router.post('/purchase-requests',...itAuth,requireRole('employee'),asyncHandler(async(req,res)=>res.status(201).json(await service.createRequest(req.organizationId,req.user,req.body))));
+router.post('/purchase-requests/:id/decision',...itAuth,requireRole('manager','procurement','admin'),asyncHandler(async(req,res)=>res.json(await service.decideRequest(req.organizationId,req.user,req.params.id,req.body))));
+router.get('/approval-rules',...itAuth,requireRole('admin'),asyncHandler(async(req,res)=>res.json(await service.rules(req.organizationId))));
+router.put('/approval-rules',...itAuth,requireRole('admin'),asyncHandler(async(req,res)=>{const result=await service.updateRules(req.organizationId,req.body);await recordAdminEvent(req,'Approval rules updated','Organization approval thresholds');res.json(result);}));
+export default router;

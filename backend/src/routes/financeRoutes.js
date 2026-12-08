@@ -1,0 +1,10 @@
+import { Router } from 'express';
+import { requireAuth, requireRole, requireBusinessType } from '../middleware/authMiddleware.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import * as service from '../services/financeService.js';
+const router=Router(),allowed=[requireAuth,requireBusinessType('it'),requireRole('admin','procurement')];
+router.get('/invoices',...allowed,asyncHandler(async(req,res)=>res.json(await service.listInvoices(req.organizationId))));
+router.post('/invoices/:id',...allowed,asyncHandler(async(req,res)=>res.status(201).json(await service.recordInvoice(req.organizationId,req.user,req.params.id,req.body))));
+router.post('/invoices/:id/pay',...allowed,asyncHandler(async(req,res)=>res.json(await service.markPaid(req.organizationId,req.user,req.params.id,req.body))));
+router.get('/analytics',requireAuth,requireBusinessType('it'),requireRole('admin','procurement','manager'),asyncHandler(async(req,res)=>res.json(await service.analytics(req.organizationId,req.user,req.query))));
+export default router;

@@ -1,0 +1,56 @@
+import { api } from './api.js';
+
+function toQuery(params = {}) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '' && v !== 'all') sp.set(k, String(v));
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export const fetchSales = params => api(`/retail/sales${toQuery(params)}`);
+export const fetchSaleDetail = id => api(`/retail/sales/${id}`);
+export const createPosSale = body => api('/retail/sales', { method: 'POST', body: JSON.stringify(body) });
+export const reconcilePosSale = id => api(`/retail/sales/${id}/reconcile`, { method: 'POST', body: '{}' });
+
+/**
+ * Exact BigInt tax-inclusive calculation mirroring backend retailSaleRules.
+ */
+export function computePosLinePreview(qty, sellingPricePaise, taxRateBps = 0) {
+  const qtyNum = Number(qty);
+  if (!Number.isFinite(qtyNum) || qtyNum <= 0 || !Number.isFinite(sellingPricePaise) || sellingPricePaise < 0) {
+    return { lineTaxablePaise: 0, lineTaxIncludedPaise: 0, lineAmountPaise: 0 };
+  }
+  const qtyMilli = Math.round(qtyNum * 1000);
+  if (qtyMilli <= 0) return { lineTaxablePaise: 0, lineTaxIncludedPaise: 0, lineAmountPaise: 0 };
+
+  const priceBig = BigInt(Math.round(sellingPricePaise));
+  const rateBps = Math.max(0, Math.round(Number(taxRateBps || 0)));
+  const lineAmountBig = (BigInt(qtyMilli) * priceBig + 500n) / 1000n;
+  const denomBig = 10000n + BigInt(rateBps);
+  const taxBig = rateBps > 0 ? (lineAmountBig * BigInt(rateBps) + denomBig / 2n) / denomBig : 0n;
+
+  const lineAmountPaise = Number(lineAmountBig);
+  const lineTaxIncludedPaise = Number(taxBig);
+  return {
+    lineTaxablePaise: lineAmountPaise - lineTaxIncludedPaise,
+    lineTaxIncludedPaise,
+    lineAmountPaise,
+  };
+}
+
+export function computePosCartPreview(lines = []) {
+  let billTotalPaise = 0;
+  let billTaxPaise = 0;
+  for (const line of lines) {
+    const calc = computePosLinePreview(line.qty, line.sellingPricePaise, line.taxRateBps);
+    billTotalPaise += calc.lineAmountPaise;
+    billTaxPaise += calc.lineTaxIncludedPaise;
+  }
+  return {
+    billSubtotalPaise: billTotalPaise - billTaxPaise,
+    billTaxPaise,
+    billTotalPaise,
+  };
+}

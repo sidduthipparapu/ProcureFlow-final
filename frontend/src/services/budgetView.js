@@ -1,0 +1,4 @@
+export const monthNames=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+export const money=paise=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format((paise||0)/100);
+export const indiaDate=()=>{const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'numeric'}).formatToParts(new Date());return {year:Number(p.find(x=>x.type==='year').value),month:Number(p.find(x=>x.type==='month').value)-1};};
+export function totals(rows){const result={allocatedPaise:0,committedPaise:0,actualPaise:0,availablePaise:0};for(const r of rows)for(const k of Object.keys(result))result[k]+=r[k]||0;result.utilization=result.allocatedPaise?(result.actualPaise+result.committedPaise)/result.allocatedPaise*100:null;return result;}

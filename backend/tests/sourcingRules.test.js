@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {vendorFields,assertOpen,quotationFields,orderReservation,assertDelivery} from '../src/utils/sourcingRules.js';
+const request={status:'approved',quantity:2,amountPaise:2500000};
+const body={unitPrice:'12000',deliveryDays:3,warrantyMonths:24,note:'Includes warranty'};
+test('vendor fields are trimmed and normalized',()=>assert.equal(vendorFields({name:'  Vendor A ',category:'IT'}).nameKey,'vendor a'));
+test('invalid vendor email is rejected',()=>assert.throws(()=>vendorFields({name:'A',category:'IT',email:'wrong'}),/valid vendor email/));
+test('only approved requests can be sourced',()=>assert.throws(()=>assertOpen({...request,status:'pending'}),/fully approved/));
+test('an existing order prevents duplicate order or quotation',()=>assert.throws(()=>assertOpen({...request,order:{status:'ordered'}}),/already exists/));
+test('quotation calculates price using original quantity and integer paise',()=>assert.deepEqual(quotationFields(request,body),{unitPricePaise:1200000,amountPaise:2400000,deliveryDays:3,warrantyMonths:24,note:'Includes warranty'}));
+test('invalid delivery days and warranty are rejected',()=>{assert.throws(()=>quotationFields(request,{...body,deliveryDays:0}),/Delivery/);assert.throws(()=>quotationFields(request,{...body,warrantyMonths:-1}),/Warranty/);});
+test('order releases only unused reservation and retains other commitments',()=>assert.equal(orderReservation(request,{amountPaise:2400000},{committedPaise:3500000}),3400000));
+test('quotation above approved amount is rejected even with available budget',()=>assert.throws(()=>orderReservation(request,{amountPaise:2600000},{committedPaise:3500000,allocatedPaise:10000000}),/exceeds/));
+test('missing reservation cannot become a negative commitment',()=>assert.throws(()=>orderReservation(request,{amountPaise:2400000},{committedPaise:100}),/reservation/));
+test('duplicate delivery is blocked',()=>{assert.doesNotThrow(()=>assertDelivery({status:'ordered'}));assert.throws(()=>assertDelivery({status:'delivered'}),/outstanding/);assert.throws(()=>assertDelivery(null),/outstanding/);});
