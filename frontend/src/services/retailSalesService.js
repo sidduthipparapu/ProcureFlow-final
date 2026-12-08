@@ -54,3 +54,23 @@ export function computePosCartPreview(lines = []) {
     billTotalPaise,
   };
 }
+
+/**
+ * Blocks POS checkout if customer search or Quick Add fields have unsaved text
+ * while no customer has been selected/attached.
+ */
+export function validatePosCustomerAttachment({
+  selectedCustomer = null,
+  customerSearch = '',
+  quickCustName = '',
+  quickCustMobile = '',
+} = {}) {
+  if (selectedCustomer?._id) return '';
+  if (String(quickCustName || '').trim() || String(quickCustMobile || '').trim()) {
+    return 'Click "Save & attach" to link the new customer, or clear/cancel Quick add for a Walk-in bill.';
+  }
+  if (String(customerSearch || '').trim()) {
+    return 'Select a matching customer from the list, or clear customer search for a Walk-in bill.';
+  }
+  return '';
+}

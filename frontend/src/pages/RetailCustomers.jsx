@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ScrollableTable from '../components/ScrollableTable.jsx';
 import WorkspaceIcon from '../components/WorkspaceIcon.jsx';
@@ -96,6 +96,30 @@ export default function RetailCustomers() {
   useEffect(() => {
     reloadAll();
   }, [statusFilter, storeFilter]);
+
+  const reloadRef = useRef(reloadAll);
+  reloadRef.current = reloadAll;
+  const openDetailIdRef = useRef('');
+  openDetailIdRef.current = detail?.customer?._id ? String(detail.customer._id) : '';
+  const openDetailRef = useRef(openCustomerDetail);
+  openDetailRef.current = openCustomerDetail;
+
+  useEffect(() => {
+    if (!allowed) return;
+    const handleFocusRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      reloadRef.current();
+      if (openDetailIdRef.current) {
+        openDetailRef.current(openDetailIdRef.current);
+      }
+    };
+    window.addEventListener('focus', handleFocusRefresh);
+    document.addEventListener('visibilitychange', handleFocusRefresh);
+    return () => {
+      window.removeEventListener('focus', handleFocusRefresh);
+      document.removeEventListener('visibilitychange', handleFocusRefresh);
+    };
+  }, [allowed]);
 
   async function openCustomerDetail(id) {
     setError('');
@@ -343,7 +367,13 @@ export default function RetailCustomers() {
       <article className="panel">
         <div className="toolbar mvp-toolbar">
           <h2>Customer directory ({customers.length})</h2>
-          <div className="retail-inline-actions mvp-filters">
+          <form
+            className="retail-inline-actions mvp-filters"
+            onSubmit={e => {
+              e.preventDefault();
+              reloadAll();
+            }}
+          >
             {isOwner && activeStores.length > 1 && (
               <select aria-label="Spend store scope" value={storeFilter} onChange={e => setStoreFilter(e.target.value)}>
                 <option value="all">All stores</option>
@@ -363,8 +393,8 @@ export default function RetailCustomers() {
               value={search}
               onChange={e => setSearch(e.target.value)}
             />
-            <button type="button" className="secondary" onClick={reloadAll}>Search</button>
-          </div>
+            <button type="submit" className="secondary">Search</button>
+          </form>
         </div>
 
         {loading ? (

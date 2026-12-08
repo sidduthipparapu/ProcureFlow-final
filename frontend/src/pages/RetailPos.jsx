@@ -7,7 +7,12 @@ import { useWorkspaceData } from '../hooks/useWorkspaceData.js';
 import { money } from '../services/budgetView.js';
 import { DECIMAL_UNITS, formatTax } from '../services/retailMasterView.js';
 import { fetchStock, newOpKey } from '../services/retailInventoryService.js';
-import { computePosCartPreview, computePosLinePreview, createPosSale } from '../services/retailSalesService.js';
+import {
+  computePosCartPreview,
+  computePosLinePreview,
+  createPosSale,
+  validatePosCustomerAttachment,
+} from '../services/retailSalesService.js';
 import {
   fetchLoyaltySettings,
   fetchCustomers,
@@ -221,6 +226,9 @@ export default function RetailPos() {
     setRedeemPoints('0');
     setCustomerSearch('');
     setCustomerResults([]);
+    setQuickAddOpen(false);
+    setQuickCustName('');
+    setQuickCustMobile('');
     setError('');
     setMessage('');
     setCompletedBill(null);
@@ -228,6 +236,12 @@ export default function RetailPos() {
   }
 
   const cartPreview = computePosCartPreview(cart);
+  const customerAttachmentWarning = validatePosCustomerAttachment({
+    selectedCustomer,
+    customerSearch,
+    quickCustName,
+    quickCustMobile,
+  });
   const loyaltyPreview = computeLoyaltyCheckoutPreview({
     billTotalPaise: cartPreview.billTotalPaise,
     pointsBalance: selectedCustomer?.pointsBalance || 0,
@@ -248,6 +262,10 @@ export default function RetailPos() {
     if (busy || !cart.length) return;
     if (!effectiveStoreId) {
       setError('Select a store before confirming checkout.');
+      return;
+    }
+    if (customerAttachmentWarning) {
+      setError(customerAttachmentWarning);
       return;
     }
     if (loyaltyPreview.validationError) {
@@ -490,7 +508,14 @@ export default function RetailPos() {
 
           <div className="mvp-upcoming-note">
             <div className="toolbar">
-              <strong>Customer (optional)</strong>
+              <div>
+                <strong>Customer (optional)</strong>{' '}
+                {selectedCustomer ? (
+                  <span className="pill request-approved">Customer linked</span>
+                ) : (
+                  <span className="badge">Walk-in bill</span>
+                )}
+              </div>
               <div className="retail-inline-actions">
                 {selectedCustomer && (
                   <button
@@ -501,7 +526,29 @@ export default function RetailPos() {
                     Walk-in sale
                   </button>
                 )}
-                <button type="button" className="secondary" onClick={() => setQuickAddOpen(v => !v)}>
+                {!selectedCustomer && customerSearch.trim() && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => { setCustomerSearch(''); setCustomerResults([]); setError(''); }}
+                  >
+                    Clear search
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setQuickAddOpen(v => {
+                      const next = !v;
+                      if (!next) {
+                        setQuickCustName('');
+                        setQuickCustMobile('');
+                      }
+                      return next;
+                    });
+                  }}
+                >
                   {quickAddOpen ? 'Cancel' : '+ Quick add'}
                 </button>
               </div>
@@ -533,6 +580,7 @@ export default function RetailPos() {
                           setRedeemPoints('0');
                           setCustomerSearch('');
                           setCustomerResults([]);
+                          setError('');
                         }}
                       >
                         {c.name} ({c.mobile}) · {c.pointsBalance} pts
@@ -559,6 +607,10 @@ export default function RetailPos() {
                   Save &amp; attach
                 </button>
               </div>
+            )}
+
+            {customerAttachmentWarning && (
+              <p className="error mvp-form-actions" role="status">{customerAttachmentWarning}</p>
             )}
 
             {selectedCustomer && !loyaltyRules.enabled && (
