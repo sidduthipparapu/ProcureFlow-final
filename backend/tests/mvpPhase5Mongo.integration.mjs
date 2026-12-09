@@ -75,13 +75,13 @@ test.after(async () => {
   await mongoose.disconnect();
 });
 
-test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking, completed-only GRNs, and role scoping', async () => {
+test('Phase 5 Reports & Dashboard end-to-end: Daily/Monthly/Yearly IST boundaries, revenue ranking, completed-only GRNs, and role scoping', async () => {
   await clearDb();
 
   const today = indiaToday();
-  const twoDaysAgo = addDaysIso(today, -2);
-  const sixDaysAgo = addDaysIso(today, -6); // Included boundary of last 7 IST calendar days
-  const eightDaysAgo = addDaysIso(today, -8); // Excluded from weekly 7-day window
+  const thisYear = Number(today.slice(0, 4));
+  const currentMonthStart = `${today.slice(0, 7)}-01`;
+  const lastYearDate = `${thisYear - 1}-12-31`;
 
   const org = await Organization.create({ name: 'Laxmi Kirana Mart', businessType: 'retail' });
   const store1 = await Store.create({
@@ -185,7 +185,7 @@ test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking
     idempotencyKey: 'qr-phase5-stn2-0002',
     storeId: store2._id,
     vendorId: vendor._id,
-    receivedDate: twoDaysAgo,
+    receivedDate: currentMonthStart,
     items: [
       { productId: ghee._id, qty: 5, unitCost: '520.00' }, // 260000 paise
     ],
@@ -261,16 +261,16 @@ test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking
     items: [{ productId: ghee._id, qty: 1 }],
   });
 
-  // Adjust saleDate via native driver ONLY on a fresh test record clone for historical 6d and 8d boundary verification
+  // Insert same-month start bill (1st of month) and prior-year Dec 31 bill for strict boundary checks
   await RetailSale.collection.insertOne({
     organizationId: org._id,
     storeId: store1._id,
     storeName: store1.name,
     storeCode: store1.code,
-    billNumber: 'BILL-HIST-6D-001',
-    idempotencyKey: 'sale-hist-6d-001',
-    payloadHash: 'hist6d',
-    saleDate: sixDaysAgo,
+    billNumber: 'BILL-HIST-MONTH-001',
+    idempotencyKey: 'sale-hist-month-001',
+    payloadHash: 'histm1',
+    saleDate: currentMonthStart,
     paymentMethod: 'cash',
     billSubtotalPaise: 10000,
     billTaxPaise: 0,
@@ -299,20 +299,20 @@ test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking
         lineAmountPaise: 10000,
       },
     ],
-    completedAt: new Date(Date.now() - 6 * 86400000),
-    createdAt: new Date(Date.now() - 6 * 86400000),
+    completedAt: new Date(Date.now() - 2 * 86400000),
+    createdAt: new Date(Date.now() - 2 * 86400000),
   });
 
-  // 8-day-old bill MUST be excluded from weekly report anchored at `today`
+  // Prior-year Dec 31 bill MUST be excluded from current Daily, Monthly, and Yearly reports
   await RetailSale.collection.insertOne({
     organizationId: org._id,
     storeId: store1._id,
     storeName: store1.name,
     storeCode: store1.code,
-    billNumber: 'BILL-HIST-8D-002',
-    idempotencyKey: 'sale-hist-8d-002',
-    payloadHash: 'hist8d',
-    saleDate: eightDaysAgo,
+    billNumber: 'BILL-HIST-PREV-YR-002',
+    idempotencyKey: 'sale-hist-prev-yr-002',
+    payloadHash: 'histprevyr',
+    saleDate: lastYearDate,
     paymentMethod: 'cash',
     billSubtotalPaise: 500000,
     billTaxPaise: 0,
@@ -341,8 +341,8 @@ test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking
         lineAmountPaise: 500000,
       },
     ],
-    completedAt: new Date(Date.now() - 8 * 86400000),
-    createdAt: new Date(Date.now() - 8 * 86400000),
+    completedAt: new Date(Date.now() - 400 * 86400000),
+    createdAt: new Date(Date.now() - 400 * 86400000),
   });
 
   assert.equal(saleA.replayed, false);
@@ -351,34 +351,44 @@ test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking
 
   // 3. Cashier blocked from reports
   await assert.rejects(
-    retailReportsOverview(org._id, cashier, { period: 'weekly', date: today }),
+    retailReportsOverview(org._id, cashier, { period: 'daily', date: today }),
     e => e.status === 403,
   );
 
-  // 4. Owner weekly report across all stores:
-  // Included sales in [sixDaysAgo..today]:
-  //   Sale A (130,000) + Sale B (20,000) + Sale C (65,000) + Hist 6d (10,000) = 225,000 paise across 4 bills
-  // Included receipts in [sixDaysAgo..today]:
-  //   MAIN (551,200) + STN2 (260,000) = 811,200 paise across 2 completed GRNs (processing/failed ignored!)
-  const weeklyAll = await retailReportsOverview(org._id, owner, { period: 'weekly', date: today });
-  assert.equal(weeklyAll.range.startDate, sixDaysAgo);
-  assert.equal(weeklyAll.range.endDate, today);
-  assert.equal(weeklyAll.range.daysCount, 7);
-  assert.equal(weeklyAll.salesByDay.length, 7);
-  assert.equal(weeklyAll.salesSummary.billsCount, 4);
-  assert.equal(weeklyAll.salesSummary.netSalesPaise, 225000);
-  assert.equal(weeklyAll.salesSummary.averageBillPaise, 56250);
+  // 4. Daily report: today's completed bills only (Sale A + Sale B + Sale C = 3 bills, 215,000 paise, 23 items)
+  const dailyReport = await retailReportsOverview(org._id, owner, { period: 'daily', date: today });
+  assert.equal(dailyReport.range.period, 'daily');
+  assert.equal(dailyReport.range.startDate, today);
+  assert.equal(dailyReport.range.endDate, today);
+  assert.equal(dailyReport.salesSummary.billsCount, today === currentMonthStart ? 4 : 3);
+
+  // 5. Monthly report across all stores (prior year excluded)
+  const monthlyAll = await retailReportsOverview(org._id, owner, { period: 'monthly', date: today });
+  assert.equal(monthlyAll.range.period, 'monthly');
+  assert.equal(monthlyAll.range.startDate, currentMonthStart);
+  assert.equal(monthlyAll.salesSummary.billsCount, 4);
+  assert.equal(monthlyAll.salesSummary.netSalesPaise, 225000);
+  assert.equal(monthlyAll.salesSummary.averageBillPaise, 56250);
+  assert.equal(monthlyAll.salesSummary.totalItemsQty, 33);
+
+  // 6. Yearly report across all stores (includes current year, excludes prior year Dec 31)
+  const yearlyAll = await retailReportsOverview(org._id, owner, { period: 'yearly', date: today });
+  assert.equal(yearlyAll.range.period, 'yearly');
+  assert.equal(yearlyAll.range.startDate, `${thisYear}-01-01`);
+  assert.equal(yearlyAll.range.endDate, `${thisYear}-12-31`);
+  assert.equal(yearlyAll.salesSummary.billsCount, 4);
+  assert.equal(yearlyAll.salesSummary.netSalesPaise, 225000);
 
   // Best-selling ranked strictly by REVENUE: Ghee = 195,000 (3 units), Biscuit = 30,000 (30 units)
-  assert.equal(weeklyAll.bestSellingProducts[0].sku, 'GHEE-1L');
-  assert.equal(weeklyAll.bestSellingProducts[0].salesAmountPaise, 195000);
-  assert.equal(weeklyAll.bestSellingProducts[0].qty, 3);
-  assert.equal(weeklyAll.bestSellingProducts[1].sku, 'BISC-10');
-  assert.equal(weeklyAll.bestSellingProducts[1].salesAmountPaise, 30000);
-  assert.equal(weeklyAll.bestSellingProducts[1].qty, 30);
+  assert.equal(yearlyAll.bestSellingProducts[0].sku, 'GHEE-1L');
+  assert.equal(yearlyAll.bestSellingProducts[0].salesAmountPaise, 195000);
+  assert.equal(yearlyAll.bestSellingProducts[0].qty, 3);
+  assert.equal(yearlyAll.bestSellingProducts[1].sku, 'BISC-10');
+  assert.equal(yearlyAll.bestSellingProducts[1].salesAmountPaise, 30000);
+  assert.equal(yearlyAll.bestSellingProducts[1].qty, 30);
 
   // Completed-only purchases
-  assert.deepEqual(weeklyAll.purchaseSummary, {
+  assert.deepEqual(yearlyAll.purchaseSummary, {
     receiptsCount: 2,
     poGrnsCount: 0,
     quickReceiptsCount: 2,
@@ -386,12 +396,12 @@ test('Phase 5 Reports & Dashboard end-to-end: weekly IST window, revenue ranking
   });
 
   // Low-stock report sees Salt 1kg low in MAIN (4 <= 10) and out of stock in STN2 (0 <= 10)
-  assert.ok(weeklyAll.lowStockItems.some(i => i.sku === 'SALT-1K' && i.storeCode === 'MAIN' && i.availableQty === 4));
-  assert.ok(weeklyAll.lowStockItems.some(i => i.sku === 'SALT-1K' && i.storeCode === 'STN2' && i.isOutOfStock === true));
+  assert.ok(yearlyAll.lowStockItems.some(i => i.sku === 'SALT-1K' && i.storeCode === 'MAIN' && i.availableQty === 4));
+  assert.ok(yearlyAll.lowStockItems.some(i => i.sku === 'SALT-1K' && i.storeCode === 'STN2' && i.isOutOfStock === true));
 
   // Store-scoped report for MAIN only
   const mainOnly = await retailReportsOverview(org._id, owner, {
-    period: 'weekly',
+    period: 'monthly',
     date: today,
     storeId: store1._id.toString(),
   });

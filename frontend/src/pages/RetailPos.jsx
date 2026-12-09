@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ScrollableTable from '../components/ScrollableTable.jsx';
 import WorkspaceIcon from '../components/WorkspaceIcon.jsx';
@@ -12,6 +12,7 @@ import {
   computePosLinePreview,
   createPosSale,
   validatePosCustomerAttachment,
+  findMatchingCustomerOnEnter,
 } from '../services/retailSalesService.js';
 import {
   fetchLoyaltySettings,
@@ -44,6 +45,8 @@ export default function RetailPos() {
   const [loyaltyRules, setLoyaltyRules] = useState({ enabled: false, paisePerPointEarned: 10000, pointValuePaise: 100, minRedeemPoints: 10, maxRedeemPercentBps: 5000 });
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerResults, setCustomerResults] = useState([]);
+  const [customerSearchDone, setCustomerSearchDone] = useState(false);
+  const custSearchSeqRef = useRef(0);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickCustName, setQuickCustName] = useState('');
@@ -85,16 +88,23 @@ export default function RetailPos() {
   }, [allowed]);
 
   async function searchCustomers(query) {
+    const seq = ++custSearchSeqRef.current;
     setCustomerSearch(query);
     if (!query.trim()) {
       setCustomerResults([]);
+      setCustomerSearchDone(false);
       return;
     }
     try {
       const list = await fetchCustomers({ search: query.trim(), active: 'true', limit: 8 });
+      if (seq !== custSearchSeqRef.current) return;
       setCustomerResults(list || []);
-    } catch {
+      setCustomerSearchDone(true);
+    } catch (err) {
+      if (seq !== custSearchSeqRef.current) return;
       setCustomerResults([]);
+      setCustomerSearchDone(true);
+      setError(err?.message || 'Unable to search customers');
     }
   }
 
@@ -226,6 +236,7 @@ export default function RetailPos() {
     setRedeemPoints('0');
     setCustomerSearch('');
     setCustomerResults([]);
+    setCustomerSearchDone(false);
     setQuickAddOpen(false);
     setQuickCustName('');
     setQuickCustMobile('');
@@ -530,7 +541,7 @@ export default function RetailPos() {
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() => { setCustomerSearch(''); setCustomerResults([]); setError(''); }}
+                    onClick={() => { setCustomerSearch(''); setCustomerResults([]); setCustomerSearchDone(false); setError(''); }}
                   >
                     Clear search
                   </button>
@@ -566,8 +577,26 @@ export default function RetailPos() {
                   placeholder="Search customer mobile or name (leave blank for walk-in)…"
                   value={customerSearch}
                   onChange={e => searchCustomers(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    const matched = findMatchingCustomerOnEnter(customerSearch, customerResults);
+                    if (matched) {
+                      rotateKeyIfNeeded();
+                      setSelectedCustomer(matched);
+                      setRedeemPoints('0');
+                      setCustomerSearch('');
+                      setCustomerResults([]);
+                      setCustomerSearchDone(false);
+                      setError('');
+                    } else if (customerResults.length > 1) {
+                      setError('Multiple customers matched; click the customer button below to attach.');
+                    } else if (customerSearchDone) {
+                      setError('No matching active customer found. Use "+ Quick add" or clear search for Walk-in.');
+                    }
+                  }}
                 />
-                {customerResults.length > 0 && (
+                {customerResults.length > 0 ? (
                   <div className="retail-inline-actions mvp-form-actions">
                     {customerResults.map(c => (
                       <button
@@ -580,6 +609,7 @@ export default function RetailPos() {
                           setRedeemPoints('0');
                           setCustomerSearch('');
                           setCustomerResults([]);
+                          setCustomerSearchDone(false);
                           setError('');
                         }}
                       >
@@ -587,6 +617,10 @@ export default function RetailPos() {
                       </button>
                     ))}
                   </div>
+                ) : (
+                  customerSearch.trim() && customerSearchDone && (
+                    <small className="mvp-form-actions">No active customer matched &ldquo;{customerSearch.trim()}&rdquo;. Use + Quick add or clear search.</small>
+                  )
                 )}
               </>
             )}
@@ -597,11 +631,21 @@ export default function RetailPos() {
                   placeholder="Customer name"
                   value={quickCustName}
                   onChange={e => setQuickCustName(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    if (quickCustName.trim() && quickCustMobile.trim()) handleQuickAddCustomer(e);
+                  }}
                 />
                 <input
                   placeholder="10-digit mobile"
                   value={quickCustMobile}
                   onChange={e => setQuickCustMobile(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    if (quickCustName.trim() && quickCustMobile.trim()) handleQuickAddCustomer(e);
+                  }}
                 />
                 <button type="button" disabled={busy || !quickCustName.trim() || !quickCustMobile.trim()} onClick={handleQuickAddCustomer}>
                   Save &amp; attach

@@ -1,21 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   retailReportsPath,
+  formatItemsSoldSummary,
   buildDailySalesCsv,
   buildBestSellersCsv,
   buildLowStockCsv,
 } from '../src/services/retailReportsService.js';
 
-test('retailReportsPath builds expected query parameters cleanly', () => {
+test('retailReportsPath builds query parameters for daily, monthly, yearly reports cleanly', () => {
   assert.equal(
-    retailReportsPath({ period: 'weekly', date: '2026-04-10', storeId: 's1' }),
-    '/retail/reports/overview?period=weekly&date=2026-04-10&storeId=s1',
+    retailReportsPath({ period: 'daily', date: '2026-12-09', storeId: 's1' }),
+    '/retail/reports/overview?period=daily&date=2026-12-09&storeId=s1',
   );
   assert.equal(
-    retailReportsPath({ period: 'custom', startDate: '2026-04-01', endDate: '2026-04-07' }),
-    '/retail/reports/overview?period=custom&startDate=2026-04-01&endDate=2026-04-07',
+    retailReportsPath({ period: 'monthly', date: '2026-12-01' }),
+    '/retail/reports/overview?period=monthly&date=2026-12-01',
   );
+  assert.equal(
+    retailReportsPath({ period: 'yearly', date: '2026-01-01' }),
+    '/retail/reports/overview?period=yearly&date=2026-01-01',
+  );
+
+  assert.equal(
+    formatItemsSoldSummary({ itemsSoldByUnit: [{ unit: 'pcs', qty: 12 }, { unit: 'kg', qty: 3.5 }] }),
+    '12 pcs · 3.5 kg',
+  );
+  assert.equal(formatItemsSoldSummary({}), '0 items');
+
+  const reportsSrc = fs.readFileSync(new URL('../src/pages/RetailReports.jsx', import.meta.url), 'utf8');
+  assert.match(reportsSrc, /Daily Sales/);
+  assert.match(reportsSrc, /Monthly Sales/);
+  assert.match(reportsSrc, /Yearly Sales/);
+  assert.doesNotMatch(reportsSrc, /Weekly|Custom range/);
 });
 
 test('CSV builders guard against Excel formula injection and format paise accurately', () => {

@@ -21,8 +21,6 @@ export async function retailReportsOverview(org, user, query = {}) {
   const range = resolveReportRange({
     period: query.period,
     date: query.date,
-    startDate: query.startDate,
-    endDate: query.endDate,
   });
 
   const requestedStoreId = query.storeId ? String(query.storeId).trim() : null;

@@ -74,3 +74,21 @@ export function validatePosCustomerAttachment({
   }
   return '';
 }
+
+/**
+ * When staff presses Enter in POS customer search, selects either an exact
+ * mobile/name match or the single matching customer instead of submitting checkout.
+ */
+export function findMatchingCustomerOnEnter(rawQuery, results = []) {
+  if (!Array.isArray(results) || results.length === 0) return null;
+  if (results.length === 1) return results[0];
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return null;
+  const digits = q.replace(/\D+/g, '');
+  if (digits.length >= 10) {
+    const byMobile = results.find(c => String(c.mobile || '').replace(/\D+/g, '') === digits);
+    if (byMobile) return byMobile;
+  }
+  const exactNames = results.filter(c => String(c.name || '').trim().toLowerCase() === q);
+  return exactNames.length === 1 ? exactNames[0] : null;
+}

@@ -6,6 +6,7 @@ import { formatUnitTotals } from '../services/retailInventoryService.js';
 import {
   todayIstIso,
   retailReportsPath,
+  formatItemsSoldSummary,
   buildDailySalesCsv,
   buildBestSellersCsv,
   buildLowStockCsv,
@@ -15,28 +16,42 @@ import WorkspaceIcon from '../components/WorkspaceIcon.jsx';
 import './retail.css';
 
 const PERIODS = [
-  ['daily', 'Daily'],
-  ['weekly', 'Weekly (Last 7 days)'],
-  ['monthly', 'Monthly'],
-  ['custom', 'Custom range'],
+  ['daily', 'Daily Sales'],
+  ['monthly', 'Monthly Sales'],
+  ['yearly', 'Yearly Sales'],
 ];
 
 export default function RetailReports() {
   const initialToday = useMemo(() => todayIstIso(), []);
-  const [period, setPeriod] = useState('weekly');
-  const [date, setDate] = useState(initialToday);
-  const [startDate, setStartDate] = useState(initialToday);
-  const [endDate, setEndDate] = useState(initialToday);
+  const initialYear = Number(initialToday.slice(0, 4));
+  const [period, setPeriod] = useState('daily');
+  const [dailyDate, setDailyDate] = useState(initialToday);
+  const [monthValue, setMonthValue] = useState(initialToday.slice(0, 7));
+  const [yearValue, setYearValue] = useState(String(initialYear));
   const [storeId, setStoreId] = useState('');
 
-  const path = retailReportsPath({ period, date, startDate, endDate, storeId });
+  const anchorDate = period === 'daily'
+    ? dailyDate
+    : period === 'monthly'
+      ? `${monthValue}-01`
+      : `${yearValue}-01-01`;
+
+  const path = retailReportsPath({ period, date: anchorDate, storeId });
   const source = useWorkspaceData(path);
   const report = source.data && !Array.isArray(source.data) ? source.data : null;
+
+  const yearChoices = useMemo(() => {
+    const out = [];
+    for (let y = initialYear; y >= initialYear - 5; y -= 1) {
+      out.push(String(y));
+    }
+    return out;
+  }, [initialYear]);
 
   const rangeLabel = report?.range
     ? report.range.startDate === report.range.endDate
       ? report.range.startDate
-      : `${report.range.startDate} to ${report.range.endDate} (${report.range.daysCount} days)`
+      : `${report.range.startDate} to ${report.range.endDate}`
     : '';
   const exportTag = report?.range ? `${report.range.period}-${report.range.startDate}-to-${report.range.endDate}` : 'shop';
 
@@ -54,7 +69,7 @@ export default function RetailReports() {
         <div>
           <h1>Sales, Purchase &amp; Stock Reports</h1>
           <p className="hint">
-            Completed counter bills, verified stock deliveries and live low-stock replenishment status (IST calendar dates).
+            Completed counter bills, verified stock deliveries and live low-stock status (IST calendar dates).
           </p>
         </div>
         <div className="retail-inline-actions">
@@ -65,7 +80,7 @@ export default function RetailReports() {
 
       <article className="panel">
         <div className="toolbar">
-          <h2>Report filters</h2>
+          <h2>Report period</h2>
           {rangeLabel && <span className="badge">IST Range: {rangeLabel}</span>}
         </div>
         <div className="retail-inline-actions" role="group" aria-label="Report period">
@@ -83,22 +98,27 @@ export default function RetailReports() {
         </div>
 
         <div className="filter-grid">
-          {period !== 'custom' ? (
+          {period === 'daily' && (
             <label>
-              {period === 'monthly' ? 'Month anchor date (IST)' : 'Selected date (IST)'}
-              <input type="date" value={date} onChange={e => setDate(e.target.value || initialToday)} />
+              Day (IST)
+              <input type="date" value={dailyDate} onChange={e => setDailyDate(e.target.value || initialToday)} />
             </label>
-          ) : (
-            <>
-              <label>
-                Start date (IST)
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} />
-              </label>
-              <label>
-                End date (IST)
-                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
-              </label>
-            </>
+          )}
+          {period === 'monthly' && (
+            <label>
+              Month (IST)
+              <input type="month" value={monthValue} onChange={e => setMonthValue(e.target.value || initialToday.slice(0, 7))} />
+            </label>
+          )}
+          {period === 'yearly' && (
+            <label>
+              Year (IST)
+              <select value={yearValue} onChange={e => setYearValue(e.target.value || String(initialYear))}>
+                {yearChoices.map(y => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </label>
           )}
 
           {(report?.stores?.length || 0) > 1 && (
@@ -123,7 +143,7 @@ export default function RetailReports() {
 
       <div className="cards request-stats">
         <article className="stat-approved">
-          <span className="pf-stat-label">Net cash sales<WorkspaceIcon name="pos" size={18} /></span>
+          <span className="pf-stat-label">Total sales<WorkspaceIcon name="pos" size={18} /></span>
           <strong>{source.loading ? '…' : money(summary.netSalesPaise || 0)}</strong>
           <small>
             Gross {money(summary.grossSalesPaise || 0)} · Discount {money(summary.loyaltyDiscountPaise || 0)}
@@ -137,25 +157,26 @@ export default function RetailReports() {
         </article>
 
         <article className="stat-approved">
-          <span className="pf-stat-label">Average bill value<WorkspaceIcon name="retail-reports" size={18} /></span>
-          <strong>{source.loading ? '…' : money(summary.averageBillPaise || 0)}</strong>
-          <small>Across {summary.billsCount ?? 0} completed bill{(summary.billsCount ?? 0) === 1 ? '' : 's'}</small>
+          <span className="pf-stat-label">Items sold<WorkspaceIcon name="products" size={18} /></span>
+          <strong>{source.loading ? '…' : summary.totalItemsQty ?? 0}</strong>
+          <small>{formatItemsSoldSummary(summary)}</small>
         </article>
 
         <article className="stat-approved">
-          <span className="pf-stat-label">Purchases received<WorkspaceIcon name="quick-receive" size={18} /></span>
-          <strong>{source.loading ? '…' : money(purchases.totalPurchaseCostPaise || 0)}</strong>
-          <small>
-            {purchases.receiptsCount ?? 0} completed receipt{(purchases.receiptsCount ?? 0) === 1 ? '' : 's'}
-          </small>
+          <span className="pf-stat-label">Average bill value<WorkspaceIcon name="retail-reports" size={18} /></span>
+          <strong>{source.loading ? '…' : money(summary.averageBillPaise || 0)}</strong>
+          <small>Across {summary.billsCount ?? 0} completed bill{(summary.billsCount ?? 0) === 1 ? '' : 's'}</small>
         </article>
       </div>
 
       <article className="panel">
         <div className="toolbar">
           <div>
-            <h2>Current inventory snapshot</h2>
-            <p className="hint">Live active, unexpired stock lots across selected store scope.</p>
+            <h2>Purchases &amp; inventory snapshot</h2>
+            <p className="hint">
+              {purchases.receiptsCount ?? 0} completed delivery receipt{(purchases.receiptsCount ?? 0) === 1 ? '' : 's'} totaling{' '}
+              <strong>{money(purchases.totalPurchaseCostPaise || 0)}</strong> in this period.
+            </p>
           </div>
           <div className="retail-inline-actions">
             <span className="badge">Sellable value: {money(stock.sellableValuationPaise || 0)}</span>
@@ -213,7 +234,7 @@ export default function RetailReports() {
             </div>
           ) : (
             <div className="dashboard-empty">
-              <strong>{source.loading ? 'Loading daily sales…' : 'No days in selected range'}</strong>
+              <strong>{source.loading ? 'Loading sales breakdown…' : 'No completed sales in selected period'}</strong>
             </div>
           )}
         </article>

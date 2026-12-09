@@ -39,23 +39,31 @@ function makeCookie(userId) {
   return `procureflow_session=${token}`;
 }
 
-test('resolveReportRange enforces last 7 IST calendar days for weekly and validates daily/monthly/custom', () => {
-  const weekly = resolveReportRange({ period: 'weekly', date: '2026-04-10' });
-  assert.deepEqual(weekly, {
-    period: 'weekly',
-    anchorDate: '2026-04-10',
-    startDate: '2026-04-04',
-    endDate: '2026-04-10',
-    daysCount: 7,
-  });
-
-  const daily = resolveReportRange({ period: 'daily', date: '2026-04-10' });
+test('resolveReportRange validates Daily, Monthly and Yearly IST calendar boundaries including leap years and timezone rollover', () => {
+  const daily = resolveReportRange({ period: 'daily', date: '2026-12-09' });
   assert.deepEqual(daily, {
     period: 'daily',
-    anchorDate: '2026-04-10',
-    startDate: '2026-04-10',
-    endDate: '2026-04-10',
+    anchorDate: '2026-12-09',
+    startDate: '2026-12-09',
+    endDate: '2026-12-09',
     daysCount: 1,
+  });
+
+  // IST rollover check: 2026-12-09T20:00:00Z is already 2026-12-10 01:30 IST
+  const istRollover = resolveReportRange({
+    period: 'daily',
+    now: new Date('2026-12-09T20:00:00.000Z'),
+  });
+  assert.equal(istRollover.anchorDate, '2026-12-10');
+  assert.equal(istRollover.startDate, '2026-12-10');
+
+  const decMonthly = resolveReportRange({ period: 'monthly', date: '2026-12-09' });
+  assert.deepEqual(decMonthly, {
+    period: 'monthly',
+    anchorDate: '2026-12-09',
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    daysCount: 31,
   });
 
   const leapMonthly = resolveReportRange({ period: 'monthly', date: '2024-02-15' });
@@ -63,12 +71,23 @@ test('resolveReportRange enforces last 7 IST calendar days for weekly and valida
   assert.equal(leapMonthly.endDate, '2024-02-29');
   assert.equal(leapMonthly.daysCount, 29);
 
-  const custom = resolveReportRange({ period: 'custom', startDate: '2026-04-01', endDate: '2026-04-03' });
-  assert.equal(custom.daysCount, 3);
+  const yearly2026 = resolveReportRange({ period: 'yearly', date: '2026-12-09' });
+  assert.deepEqual(yearly2026, {
+    period: 'yearly',
+    anchorDate: '2026-12-09',
+    startDate: '2026-01-01',
+    endDate: '2026-12-31',
+    daysCount: 365,
+  });
 
-  assert.throws(() => resolveReportRange({ period: 'yearly' }), /Invalid report period/);
-  assert.throws(() => resolveReportRange({ period: 'custom', startDate: '2026-04-10', endDate: '2026-04-01' }), /after endDate/);
-  assert.throws(() => resolveReportRange({ period: 'custom', startDate: '2025-01-01', endDate: '2026-06-01' }), /exceed 366 days/);
+  const leapYearly = resolveReportRange({ period: 'yearly', date: '2024-06-01' });
+  assert.equal(leapYearly.startDate, '2024-01-01');
+  assert.equal(leapYearly.endDate, '2024-12-31');
+  assert.equal(leapYearly.daysCount, 366);
+
+  assert.throws(() => resolveReportRange({ period: 'weekly' }), /Invalid report period/);
+  assert.throws(() => resolveReportRange({ period: 'custom' }), /Invalid report period/);
+  assert.throws(() => resolveReportRange({ period: 'daily', date: '2026-02-30' }), /valid YYYY-MM-DD/);
 });
 
 test('buildSalesReportSummary ranks best sellers strictly by sales revenue and excludes non-completed sales', () => {
@@ -128,6 +147,12 @@ test('buildSalesReportSummary ranks best sellers strictly by sales revenue and e
   assert.equal(result.summary.loyaltyDiscountPaise, 2000);
   assert.equal(result.summary.netSalesPaise, 78000);
   assert.equal(result.summary.averageBillPaise, 39000);
+  assert.equal(result.summary.totalItemsQty, 31);
+  assert.equal(result.summary.itemsSoldLinesCount, 2);
+  assert.deepEqual(result.summary.itemsSoldByUnit, [
+    { unit: 'pcs', qtyMilli: 30000, qty: 30 },
+    { unit: 'pack', qtyMilli: 1000, qty: 1 },
+  ]);
   assert.equal(result.salesByDay.length, 3);
   assert.equal(result.salesByDay[0].netSalesPaise, 0);
   assert.equal(result.salesByDay[1].netSalesPaise, 50000);
@@ -273,24 +298,26 @@ test('Phase 5 HTTP API enforces Owner-only reports and Cashier dashboard cost/re
   });
 
   await withServer(async base => {
-    const cashierReportRes = await fetch(`${base}/api/retail/reports/overview?period=weekly`, {
+    const cashierReportRes = await fetch(`${base}/api/retail/reports/overview?period=yearly`, {
       headers: { Cookie: makeCookie(cashierId) },
     });
     assert.equal(cashierReportRes.status, 403);
 
-    const itReportRes = await fetch(`${base}/api/retail/reports/overview?period=weekly`, {
+    const itReportRes = await fetch(`${base}/api/retail/reports/overview?period=yearly`, {
       headers: { Cookie: makeCookie(itAdminId) },
     });
     assert.equal(itReportRes.status, 403);
 
-    const ownerReportRes = await fetch(`${base}/api/retail/reports/overview?period=weekly&date=2026-04-10`, {
+    const ownerReportRes = await fetch(`${base}/api/retail/reports/overview?period=yearly&date=2026-04-10`, {
       headers: { Cookie: makeCookie(ownerId) },
     });
     assert.equal(ownerReportRes.status, 200);
     const reportBody = await ownerReportRes.json();
-    assert.equal(reportBody.range.startDate, '2026-04-04');
-    assert.equal(reportBody.range.endDate, '2026-04-10');
-    assert.equal(reportBody.range.daysCount, 7);
+    assert.equal(reportBody.range.period, 'yearly');
+    assert.equal(reportBody.range.startDate, '2026-01-01');
+    assert.equal(reportBody.range.endDate, '2026-12-31');
+    assert.equal(reportBody.range.daysCount, 365);
+    assert.equal(reportBody.salesSummary.totalItemsQty, 1);
 
     const ownerDash = await fetch(`${base}/api/retail/dashboard`, { headers: { Cookie: makeCookie(ownerId) } });
     assert.equal(ownerDash.status, 200);

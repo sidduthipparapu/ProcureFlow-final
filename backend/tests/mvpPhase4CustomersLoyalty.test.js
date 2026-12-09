@@ -371,3 +371,156 @@ test('Phase 4 Customers & Loyalty API enforces RBAC, disabled default, idempoten
     assert.equal(customersDb[0].pointsBalance, 34); // 50 - 20 + 4 = 34
   });
 });
+
+test('Cashier name matching a Customer never auto-links Walk-in bills; customer-linked sales update Customer spend & bill count', async t => {
+  const orgId = '000000000000000000000701';
+  const sidduCashierId = '000000000000000000000711';
+  const ownerId = '000000000000000000000712';
+  const storeId = '000000000000000000000721';
+  const sidduCustId = '000000000000000000000731';
+  const prodId = '000000000000000000000741';
+
+  const users = new Map([
+    [sidduCashierId, { _id: sidduCashierId, organizationId: orgId, role: 'employee', name: 'Siddu', active: true, sessionVersion: 0, storeIds: [storeId] }],
+    [ownerId, { _id: ownerId, organizationId: orgId, role: 'admin', name: 'Owner', active: true, sessionVersion: 0, storeIds: [] }],
+  ]);
+
+  const customersDb = [
+    {
+      _id: sidduCustId,
+      organizationId: orgId,
+      name: 'Siddu',
+      nameKey: 'siddu',
+      mobile: '9888777666',
+      mobileKey: '9888777666',
+      active: true,
+      pointsBalance: 0,
+      lifetimeEarnedPoints: 0,
+      lifetimeRedeemedPoints: 0,
+      appliedLoyaltyOps: [],
+    },
+  ];
+  const salesDb = [];
+
+  t.mock.method(User, 'findById', async id => users.get(String(id)) || null);
+  t.mock.method(Organization, 'findById', async id => ({ _id: id, businessType: 'retail', retailLoyaltyRules: { enabled: false } }));
+  t.mock.method(Store, 'find', () => {
+    const arr = [{ _id: storeId, organizationId: orgId, name: 'Main Store', code: 'MAIN', active: true }];
+    arr.sort = async () => arr;
+    return arr;
+  });
+  t.mock.method(Store, 'findOne', async q => (String(q._id) === storeId ? { _id: storeId, organizationId: orgId, name: 'Main Store', code: 'MAIN', active: true } : null));
+  t.mock.method(Product, 'find', async () => [{
+    _id: prodId,
+    organizationId: orgId,
+    name: 'Milk 1L',
+    sku: 'MILK-1L',
+    unit: 'pcs',
+    sellingPricePaise: 6000,
+    taxRateBps: 0,
+    trackBatchExpiry: false,
+    active: true,
+  }]);
+  const lotsDb = [{
+    _id: '000000000000000000000751',
+    organizationId: orgId,
+    storeId,
+    productId: prodId,
+    unit: 'pcs',
+    unitCostPaise: 4500,
+    quantityOnHandMilli: 20000,
+    status: 'active',
+    receivedAt: new Date(),
+  }];
+  t.mock.method(InventoryLot, 'find', async () => lotsDb);
+  t.mock.method(InventoryLot, 'findOne', async () => null);
+  t.mock.method(InventoryLot, 'findOneAndUpdate', async (filter, update) => {
+    const lot = lotsDb.find(l => l._id === String(filter._id));
+    const deduct = Math.abs(update.$inc?.quantityOnHandMilli || 0);
+    if (!lot || lot.quantityOnHandMilli < deduct) return null;
+    lot.quantityOnHandMilli -= deduct;
+    return lot;
+  });
+  t.mock.method(InventoryLot, 'updateOne', async () => ({ modifiedCount: 1 }));
+  t.mock.method(StockMovement, 'create', async doc => doc);
+  t.mock.method(AuditEvent, 'create', async () => ({}));
+  t.mock.method(RetailAuditEvent, 'create', async doc => doc);
+  t.mock.method(RetailSequence, 'findOneAndUpdate', async () => ({ seq: salesDb.length + 1 }));
+  t.mock.method(Customer, 'find', () => ({
+    sort: () => ({ limit: async () => customersDb }),
+  }));
+  t.mock.method(Customer, 'findOne', async q => customersDb.find(c => String(c._id) === String(q._id)) || null);
+  t.mock.method(RetailSale, 'findOne', async q => salesDb.find(s => (q._id ? String(s._id) === String(q._id) : s.idempotencyKey === q.idempotencyKey)) || null);
+  t.mock.method(RetailSale, 'exists', async q => {
+    const found = salesDb.find(s => String(s._id) === String(q._id) && s.status === q.status);
+    return found ? { _id: found._id } : null;
+  });
+  t.mock.method(RetailSale, 'create', async doc => {
+    const row = { ...doc, save: async () => row, toObject: () => row };
+    salesDb.push(row);
+    return row;
+  });
+  t.mock.method(RetailSale, 'find', q => {
+    const filtered = salesDb.filter(s => {
+      if (q.status && s.status !== q.status) return false;
+      if (q.customerId?.$in && !q.customerId.$in.map(String).includes(String(s.customerId))) return false;
+      if (q.customerId && !q.customerId.$in && String(s.customerId) !== String(q.customerId)) return false;
+      if (q.storeId?.$in && !q.storeId.$in.map(String).includes(String(s.storeId))) return false;
+      return true;
+    });
+    filtered.sort = () => ({ limit: async () => filtered });
+    return filtered;
+  });
+  t.mock.method(LoyaltyTransaction, 'find', () => ({ sort: () => ({ limit: async () => [] }) }));
+
+  await withServer(async base => {
+    // 1. Walk-in sale created by Cashier Siddu (no customerId sent) MUST stay Walk-in
+    const walkInRes = await fetch(`${base}/api/retail/sales`, {
+      method: 'POST',
+      headers: { Cookie: makeCookie(sidduCashierId), 'Content-Type': 'application/json', Origin: env.APP_ORIGIN },
+      body: JSON.stringify({
+        idempotencyKey: 'siddu-walkin-001',
+        storeId,
+        cashTendered: '60.00',
+        items: [{ productId: prodId, qty: 1 }],
+      }),
+    });
+    assert.equal(walkInRes.status, 201);
+    const walkInJson = await walkInRes.json();
+    assert.equal(walkInJson.cashierName, 'Siddu');
+    assert.equal(walkInJson.customerId, null);
+    assert.equal(walkInJson.customerName, '');
+
+    // Customer Siddu still has 0 completed bills and Rs.0 spent
+    const listBefore = await (await fetch(`${base}/api/retail/customers`, { headers: { Cookie: makeCookie(sidduCashierId) } })).json();
+    assert.equal(listBefore[0].billsCount, 0);
+    assert.equal(listBefore[0].totalSpentPaise, 0);
+
+    // 2. Customer-linked sale created by Cashier Siddu WITH Siddu's customerId MUST link & aggregate
+    const linkedRes = await fetch(`${base}/api/retail/sales`, {
+      method: 'POST',
+      headers: { Cookie: makeCookie(sidduCashierId), 'Content-Type': 'application/json', Origin: env.APP_ORIGIN },
+      body: JSON.stringify({
+        idempotencyKey: 'siddu-linked-002',
+        storeId,
+        customerId: sidduCustId,
+        cashTendered: '120.00',
+        items: [{ productId: prodId, qty: 2 }],
+      }),
+    });
+    assert.equal(linkedRes.status, 201);
+    const linkedJson = await linkedRes.json();
+    assert.equal(linkedJson.cashierName, 'Siddu');
+    assert.equal(String(linkedJson.customerId), sidduCustId);
+    assert.equal(linkedJson.customerName, 'Siddu');
+
+    const listAfterCashier = await (await fetch(`${base}/api/retail/customers`, { headers: { Cookie: makeCookie(sidduCashierId) } })).json();
+    assert.equal(listAfterCashier[0].billsCount, 1);
+    assert.equal(listAfterCashier[0].totalSpentPaise, 12000);
+
+    const detailOwner = await (await fetch(`${base}/api/retail/customers/${sidduCustId}`, { headers: { Cookie: makeCookie(ownerId) } })).json();
+    assert.equal(detailOwner.customer.billsCount, 1);
+    assert.equal(detailOwner.customer.totalSpentPaise, 12000);
+    assert.equal(detailOwner.sales.length, 1);
+  });
+});

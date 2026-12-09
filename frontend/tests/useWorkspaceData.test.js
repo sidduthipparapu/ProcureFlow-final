@@ -7,7 +7,7 @@ import {
 
 test('isValidWorkspacePayload accepts valid /retail/reports/overview objects and rejects malformed data', () => {
   const validReport = {
-    range: { period: 'weekly', startDate: '2026-12-02', endDate: '2026-12-08', daysCount: 7 },
+    range: { period: 'daily', startDate: '2026-12-09', endDate: '2026-12-09', daysCount: 1 },
     salesSummary: { billsCount: 3, netSalesPaise: 45000 },
     salesByDay: [],
     bestSellingProducts: [],

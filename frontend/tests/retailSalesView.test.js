@@ -4,6 +4,7 @@ import {
   computePosLinePreview,
   computePosCartPreview,
   validatePosCustomerAttachment,
+  findMatchingCustomerOnEnter,
 } from '../src/services/retailSalesService.js';
 
 test('POS client preview extracts tax-inclusive GST using BigInt rounding without adding tax twice', () => {
@@ -45,4 +46,14 @@ test('validatePosCustomerAttachment allows clean Walk-in or linked customer and 
 
   const quickMobileErr = validatePosCustomerAttachment({ selectedCustomer: null, quickCustMobile: '9876543210' });
   assert.match(quickMobileErr, /Save & attach/i);
+});
+
+test('findMatchingCustomerOnEnter selects single or exact match cleanly without false Walk-in fallback', () => {
+  const c1 = { _id: 'c1', name: 'Siddu', mobile: '9888777666' };
+  const c2 = { _id: 'c2', name: 'Siddu Kumar', mobile: '9777666555' };
+  assert.deepEqual(findMatchingCustomerOnEnter('sid', [c1]), c1);
+  assert.deepEqual(findMatchingCustomerOnEnter('siddu', [c1, c2]), c1);
+  assert.deepEqual(findMatchingCustomerOnEnter('9777666555', [c1, c2]), c2);
+  assert.equal(findMatchingCustomerOnEnter('sid', [c1, c2]), null);
+  assert.equal(findMatchingCustomerOnEnter('sid', []), null);
 });

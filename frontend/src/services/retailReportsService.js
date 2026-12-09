@@ -13,15 +13,18 @@ export function todayIstIso(now = new Date()) {
 export function retailReportsPath(params = {}) {
   const qs = new URLSearchParams();
   if (params.period) qs.set('period', params.period);
-  if (params.period === 'custom') {
-    if (params.startDate) qs.set('startDate', params.startDate);
-    if (params.endDate) qs.set('endDate', params.endDate);
-  } else if (params.date) {
-    qs.set('date', params.date);
-  }
+  if (params.date) qs.set('date', params.date);
   if (params.storeId) qs.set('storeId', params.storeId);
   const s = qs.toString();
   return `/retail/reports/overview${s ? `?${s}` : ''}`;
+}
+
+export function formatItemsSoldSummary(salesSummary) {
+  const byUnit = salesSummary?.itemsSoldByUnit || [];
+  if (byUnit.length > 0) {
+    return byUnit.map(entry => `${entry.qty} ${entry.unit}`).join(' · ');
+  }
+  return '0 items';
 }
 
 export function fetchRetailReports(params = {}) {

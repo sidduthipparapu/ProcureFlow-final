@@ -2,8 +2,7 @@ import { HttpError } from './HttpError.js';
 import { indiaToday, isIsoDate, toMilliUnits, fromMilliUnits } from './retailProcurementRules.js';
 import { addDaysIso, classifyLotExpiry, buildUnitSafeSummary } from './retailInventoryRules.js';
 
-export const REPORT_PERIODS = ['daily', 'weekly', 'monthly', 'custom'];
-export const MAX_CUSTOM_REPORT_DAYS = 366;
+export const REPORT_PERIODS = ['daily', 'monthly', 'yearly'];
 
 export function endOfIsoMonth(isoDate) {
   const [y, m] = isoDate.split('-').map(Number);
@@ -11,16 +10,15 @@ export function endOfIsoMonth(isoDate) {
 }
 
 /**
- * Resolves IST calendar date bounds for Phase 5 shop reports.
+ * Resolves IST calendar date bounds for the three shop reporting periods:
  * - daily:   [selectedDate, selectedDate]
- * - weekly:  last 7 IST calendar days ending on selectedDate [selectedDate - 6d, selectedDate]
- * - monthly: full calendar month containing selectedDate [YYYY-MM-01, monthEnd]
- * - custom:  [startDate, endDate] inclusive, bounded to MAX_CUSTOM_REPORT_DAYS
+ * - monthly: full IST calendar month containing selectedDate [YYYY-MM-01, monthEnd]
+ * - yearly:  full IST calendar year containing selectedDate [YYYY-01-01, YYYY-12-31]
  */
-export function resolveReportRange({ period = 'daily', date, startDate, endDate, now = new Date() } = {}) {
+export function resolveReportRange({ period = 'daily', date, now = new Date() } = {}) {
   const normalizedPeriod = String(period || 'daily').trim().toLowerCase();
   if (!REPORT_PERIODS.includes(normalizedPeriod)) {
-    throw new HttpError(400, 'Invalid report period; expected daily, weekly, monthly, or custom');
+    throw new HttpError(400, 'Invalid report period; expected daily, monthly, or yearly');
   }
 
   const anchorDate = date !== undefined && date !== null && String(date).trim() !== ''
@@ -34,11 +32,6 @@ export function resolveReportRange({ period = 'daily', date, startDate, endDate,
     return { period: 'daily', anchorDate, startDate: anchorDate, endDate: anchorDate, daysCount: 1 };
   }
 
-  if (normalizedPeriod === 'weekly') {
-    const rangeStart = addDaysIso(anchorDate, -6);
-    return { period: 'weekly', anchorDate, startDate: rangeStart, endDate: anchorDate, daysCount: 7 };
-  }
-
   if (normalizedPeriod === 'monthly') {
     const rangeStart = `${anchorDate.slice(0, 7)}-01`;
     const rangeEnd = endOfIsoMonth(anchorDate);
@@ -46,24 +39,16 @@ export function resolveReportRange({ period = 'daily', date, startDate, endDate,
     return { period: 'monthly', anchorDate, startDate: rangeStart, endDate: rangeEnd, daysCount };
   }
 
-  const from = String(startDate || '').trim();
-  const to = String(endDate || '').trim();
-  if (!isIsoDate(from) || !isIsoDate(to)) {
-    throw new HttpError(400, 'Custom reports require valid YYYY-MM-DD startDate and endDate');
-  }
-  if (from > to) {
-    throw new HttpError(400, 'Report startDate cannot be after endDate');
-  }
-  const daysCount = Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86400000) + 1;
-  if (daysCount > MAX_CUSTOM_REPORT_DAYS) {
-    throw new HttpError(400, `Custom report range cannot exceed ${MAX_CUSTOM_REPORT_DAYS} days`);
-  }
-  return { period: 'custom', anchorDate: to, startDate: from, endDate: to, daysCount };
+  const year = anchorDate.slice(0, 4);
+  const rangeStart = `${year}-01-01`;
+  const rangeEnd = `${year}-12-31`;
+  const daysCount = Math.round((Date.parse(`${rangeEnd}T00:00:00.000Z`) - Date.parse(`${rangeStart}T00:00:00.000Z`)) / 86400000) + 1;
+  return { period: 'yearly', anchorDate, startDate: rangeStart, endDate: rangeEnd, daysCount };
 }
 
 /**
- * Computes completed retail sales metrics, daily breakdown, and best-selling
- * products ranked strictly by sales revenue (salesAmountPaise desc).
+ * Computes completed retail sales metrics (including items sold), daily breakdown,
+ * and best-selling products ranked strictly by sales revenue (salesAmountPaise desc).
  */
 export function buildSalesReportSummary(sales = [], startDate, endDate, { topLimit = 25 } = {}) {
   let billsCount = 0;
@@ -71,25 +56,31 @@ export function buildSalesReportSummary(sales = [], startDate, endDate, { topLim
   let loyaltyDiscountPaise = 0;
   let netSalesPaise = 0;
   let includedTaxPaise = 0;
+  let totalItemsQtyMilli = 0;
+  let itemsSoldLinesCount = 0;
 
   const dayMap = new Map();
   if (isIsoDate(startDate) && isIsoDate(endDate) && startDate <= endDate) {
-    let cursor = startDate;
-    while (cursor <= endDate) {
-      dayMap.set(cursor, {
-        date: cursor,
-        billsCount: 0,
-        grossSalesPaise: 0,
-        loyaltyDiscountPaise: 0,
-        netSalesPaise: 0,
-        includedTaxPaise: 0,
-        averageBillPaise: 0,
-      });
-      cursor = addDaysIso(cursor, 1);
+    const spanDays = Math.round((Date.parse(`${endDate}T00:00:00.000Z`) - Date.parse(`${startDate}T00:00:00.000Z`)) / 86400000) + 1;
+    if (spanDays <= 31) {
+      let cursor = startDate;
+      while (cursor <= endDate) {
+        dayMap.set(cursor, {
+          date: cursor,
+          billsCount: 0,
+          grossSalesPaise: 0,
+          loyaltyDiscountPaise: 0,
+          netSalesPaise: 0,
+          includedTaxPaise: 0,
+          averageBillPaise: 0,
+        });
+        cursor = addDaysIso(cursor, 1);
+      }
     }
   }
 
   const productMap = new Map();
+  const unitQtyMap = new Map();
 
   for (const sale of sales) {
     if (sale?.status !== 'completed') continue;
@@ -130,6 +121,11 @@ export function buildSalesReportSummary(sales = [], startDate, endDate, { topLim
       if (!prodKey) continue;
       const qtyMilli = Number.isSafeInteger(item.qtyMilli) ? item.qtyMilli : toMilliUnits(item.qty || 0);
       const amount = Number(item.lineAmountPaise || 0);
+      const unit = item.unit || 'pcs';
+
+      itemsSoldLinesCount += 1;
+      totalItemsQtyMilli += qtyMilli;
+      unitQtyMap.set(unit, (unitQtyMap.get(unit) || 0) + qtyMilli);
 
       let agg = productMap.get(prodKey);
       if (!agg) {
@@ -137,7 +133,7 @@ export function buildSalesReportSummary(sales = [], startDate, endDate, { topLim
           productId: item.productId || null,
           productName: item.productName || 'Unknown item',
           sku: item.sku || '',
-          unit: item.unit || 'pcs',
+          unit,
           qtyMilli: 0,
           salesAmountPaise: 0,
           billKeys: new Set(),
@@ -176,6 +172,10 @@ export function buildSalesReportSummary(sales = [], startDate, endDate, { topLim
       || a.productName.localeCompare(b.productName)
     ));
 
+  const itemsSoldByUnit = [...unitQtyMap.entries()]
+    .map(([unit, qtyMilli]) => ({ unit, qtyMilli, qty: fromMilliUnits(qtyMilli) }))
+    .sort((a, b) => b.qtyMilli - a.qtyMilli || a.unit.localeCompare(b.unit));
+
   return {
     summary: {
       billsCount,
@@ -184,6 +184,10 @@ export function buildSalesReportSummary(sales = [], startDate, endDate, { topLim
       netSalesPaise,
       includedTaxPaise,
       averageBillPaise,
+      totalItemsQtyMilli,
+      totalItemsQty: fromMilliUnits(totalItemsQtyMilli),
+      itemsSoldLinesCount,
+      itemsSoldByUnit,
     },
     salesByDay,
     bestSellingProducts: Number.isInteger(topLimit) && topLimit > 0 ? rankedProducts.slice(0, topLimit) : rankedProducts,
